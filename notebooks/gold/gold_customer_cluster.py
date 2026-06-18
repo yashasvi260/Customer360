@@ -64,11 +64,9 @@ def gold_customer_cluster():
             )
             .drop("src", "min_neighbor_cluster")
         )
-        nodes.cache()
-
-        # Convergence check
+        # Convergence check — stop when no node changed cluster_id
         changed = nodes.filter(F.col("cluster_id") != F.col("id")).count()
-        if changed == prev_count:
+        if changed == 0:
             break
         prev_count = changed
 

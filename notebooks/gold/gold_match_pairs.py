@@ -18,6 +18,7 @@
 # MAGIC ### DLT tables produced here
 # MAGIC | Table | Contents |
 # MAGIC |-------|----------|
+# MAGIC | `gold_scored_pairs` | All candidate pairs at/above REVIEW_THRESHOLD with FS scores. Intermediate — not for direct consumption. |
 # MAGIC | `gold_match_joint` | Deterministic + FS-confirmed + auto-resolved pairs |
 # MAGIC | `gold_review_queue` | Borderline pairs with review_reasons (for human/app resolution) |
 
@@ -70,7 +71,7 @@ _MATCH_OUTPUT_COLS = [
     "_matched_at",
 ]
 
-# Final output shape for gold_review_queue
+# Final output shape for gold_review_queue and gold_scored_pairs (superset)
 _REVIEW_OUTPUT_COLS = _MATCH_OUTPUT_COLS + ["review_reasons", "jw_name_score"]
 
 
@@ -133,6 +134,45 @@ def _score_pairs(pairs):
 
 
 # ---------------------------------------------------------------------------
+# DLT table 0 (intermediate) — gold_scored_pairs
+#
+# Blocking + FS scoring runs ONCE here.
+# gold_review_queue and gold_match_joint both read from this table;
+# they do NOT re-derive pairs independently.
+#
+# review_reasons is populated for all candidates — spurious tags on
+# deterministic/confirmed pairs are harmless since those rows are never
+# read through gold_review_queue.
+# ---------------------------------------------------------------------------
+
+@dlt.table(
+    name="gold_scored_pairs",
+    comment="Intermediate: all candidate pairs at/above REVIEW_THRESHOLD with FS scores and "
+            "review_reasons. Consumed by gold_review_queue and gold_match_joint. "
+            "Blocking and scoring run exactly once here.",
+    table_properties={"pipelines.autoOptimize.managed": "true"},
+)
+def gold_scored_pairs():
+    unified = dlt.read("silver_customer_unified")
+    pairs   = _build_candidate_pairs(unified)
+    scored  = _score_pairs(pairs)
+
+    # Discard clear non-matches early to keep the intermediate table small
+    candidates = scored.filter(
+        (F.col("match_tier") == "deterministic") |
+        (F.col("fs_normalized") >= REVIEW_THRESHOLD)
+    )
+
+    return (
+        add_review_reason(candidates)
+        .select(
+            *[c for c in _REVIEW_OUTPUT_COLS if c != "_matched_at"],
+            F.current_timestamp().alias("_matched_at"),
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
 # DLT table 1 — gold_review_queue
 # Borderline pairs with reasons. Written first; auto-resolver reads this.
 # ---------------------------------------------------------------------------
@@ -144,24 +184,12 @@ def _score_pairs(pairs):
     table_properties={"pipelines.autoOptimize.managed": "true"},
 )
 def gold_review_queue():
-    unified = dlt.read("silver_customer_unified")
-    pairs   = _build_candidate_pairs(unified)
-    scored  = _score_pairs(pairs)
-
-    review  = (
-        scored
-        .filter(
-            (F.col("fs_normalized") >= REVIEW_THRESHOLD) &
-            (F.col("fs_normalized") <  MATCH_THRESHOLD)  &
-            (F.col("match_tier") == "review")
-        )
-    )
-
     return (
-        add_review_reason(review)
-        .select(
-            *[c for c in _REVIEW_OUTPUT_COLS if c != "_matched_at"],
-            F.current_timestamp().alias("_matched_at"),
+        dlt.read("gold_scored_pairs")
+        .filter(
+            (F.col("match_tier") == "review") &
+            (F.col("fs_normalized") >= REVIEW_THRESHOLD) &
+            (F.col("fs_normalized") <  MATCH_THRESHOLD)
         )
     )
 
@@ -183,11 +211,8 @@ def gold_review_queue():
     table_properties={"pipelines.autoOptimize.managed": "true"},
 )
 def gold_match_joint():
-    unified  = dlt.read("silver_customer_unified")
-    pairs    = _build_candidate_pairs(unified)
-    scored   = _score_pairs(pairs)
+    scored = dlt.read("gold_scored_pairs")
 
-    # Base confirmed: deterministic + FS >= threshold
     base_confirmed = scored.filter(
         (F.col("match_tier") == "deterministic") |
         (F.col("fs_normalized") >= MATCH_THRESHOLD)

@@ -23,9 +23,9 @@ import notebooks.silver.silver_creditcard_standardized  # noqa: F401
 import notebooks.silver.silver_trust_standardized       # noqa: F401
 import notebooks.silver.silver_customer_unified         # noqa: F401
 
-# Gold — resolution pipeline order matters:
-#   review_queue → auto_resolved → match_joint → cluster → golden → dq
-import notebooks.gold.gold_match_pairs            # noqa: F401  (defines review_queue + match_joint)
+# Gold — DLT resolves execution order from dlt.read() DAG, not import order.
+#   DAG: scored_pairs → review_queue → auto_resolved → match_joint → cluster → golden → dq
+import notebooks.gold.gold_match_pairs            # noqa: F401  (defines scored_pairs, review_queue, match_joint)
 import notebooks.gold.gold_review_auto_resolved   # noqa: F401  (consumes review_queue, feeds match_joint)
 import notebooks.gold.gold_customer_cluster       # noqa: F401  (consumes match_joint)
 import notebooks.gold.gold_golden_record          # noqa: F401

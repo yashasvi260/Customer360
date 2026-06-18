@@ -68,18 +68,26 @@ Customer360 solves this by building a **deterministic + probabilistic entity res
 │  UNION ALL → silver_customer_unified                             │
 └──────────────────────────────────────────────────────────────────┘
                               │
-              ┌───────────────┼───────────────┐
-              ▼               ▼               ▼
-    ┌──────────────┐  ┌─────────────┐  ┌──────────────────┐
-    │ gold_match   │  │ gold_review │  │ gold_review_     │
-    │ _pairs       │  │ _queue      │  │ auto_resolved    │
-    └──────┬───────┘  └──────┬──────┘  └────────┬─────────┘
-           │                 │                   │
-           └────────┬────────┴───────────────────┘
-                    ▼
-           ┌─────────────────┐
-           │ gold_match_joint│  confirmed + auto-resolved matches
-           └────────┬────────┘
+                              │
+                              ▼
+                   ┌─────────────────────┐
+                   │  gold_scored_pairs  │  blocking + FS scoring (runs once)
+                   └────────┬────────────┘
+                ┌───────────┴───────────┐
+                ▼                       ▼
+     ┌──────────────────┐    ┌──────────────────────┐
+     │ gold_review_queue│    │ confirmed pairs       │
+     └────────┬─────────┘    │ (deterministic + FS   │
+              │              │  >= 0.75)              │
+              ▼              └──────────┬─────────────┘
+    ┌──────────────────────┐            │
+    │ gold_review_         │            │
+    │ auto_resolved        │────────────┘
+    └──────────────────────┘            │
+                                        ▼
+                             ┌─────────────────┐
+                             │ gold_match_joint │  confirmed + auto-resolved matches
+                             └────────┬────────┘
                     ▼
            ┌─────────────────┐
            │ gold_customer_  │  connected components → cluster_id
@@ -346,6 +354,10 @@ The 0.75 confirmed threshold was set conservatively — false merges (incorrectl
 
 Pairs scoring in the 0.55–0.75 range are borderline — too strong to discard, too weak to auto-confirm. These go to `gold_review_queue` with a `review_reasons` tag explaining which signals are ambiguous.
 
+### Intermediate Table: gold_scored_pairs
+
+Blocking and FS scoring are expensive operations. Rather than compute candidate pairs twice (once for `gold_review_queue` and once for `gold_match_joint`), all scoring runs exactly once in the intermediate DLT table `gold_scored_pairs`. This table holds every candidate pair at or above `REVIEW_THRESHOLD`, with all FS scores and `review_reasons` populated. `gold_review_queue` and `gold_match_joint` are pure filters on top of it — no re-derivation of pairs.
+
 ### Review Reasons
 
 | Tag | Meaning |
@@ -410,11 +422,13 @@ Our implementation uses pure Spark SQL in a loop:
 ```
 1. Initialize: each customer_number gets cluster_id = itself (or smallest in its pair)
 2. Propagate: for each node, take min(cluster_id) of self and all neighbors
-3. Repeat until no cluster_id changes
+3. Repeat until no node's cluster_id changed (changed == 0)
 4. Convergence = connected components found
 ```
 
-This is O(diameter × n) where diameter is the longest chain of transitive matches. In practice, customer clusters are shallow (2–6 hops), so this converges in 3–8 iterations.
+This is O(diameter × n) where diameter is the longest chain of transitive matches. In practice, customer clusters are shallow (2–6 hops), so this converges in 3–8 iterations. The loop is capped at 20 iterations as a safety guard.
+
+**Convergence condition:** The loop stops when `changed == 0` — i.e., no node's `cluster_id` was updated in the last iteration. Checking whether the changed count is identical across two consecutive iterations is not sufficient, because that would falsely terminate if the algorithm stalled without fully converging.
 
 **Why min(cluster_id)?** Using the lexicographically smallest customer_number as the cluster label is deterministic and reproducible. The same cluster produces the same cluster_id on every run.
 
