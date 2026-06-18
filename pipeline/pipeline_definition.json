@@ -1,0 +1,32 @@
+{
+  "name": "customer360_pipeline",
+  "catalog": "customer360",
+  "target": "gold",
+  "channel": "PREVIEW",
+  "development": true,
+  "continuous": false,
+  "libraries": [
+    {
+      "notebook": {
+        "path": "/Workspace/Repos/customer360/pipeline/customer360_dlt"
+      }
+    }
+  ],
+  "configuration": {
+    "pipeline.catalog": "customer360",
+    "spark.sql.shuffle.partitions": "200",
+    "pipelines.clusterShutdown.delay": "60m"
+  },
+  "clusters": [
+    {
+      "label": "default",
+      "spark_version": "15.4.x-scala2.12",
+      "node_type_id": "Standard_DS4_v2",
+      "autoscale": {
+        "min_workers": 2,
+        "max_workers": 8,
+        "mode": "ENHANCED"
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.env
+*.egg-info/
+dist/
+.pytest_cache/
+.databricks/
+data/sample/*.csv
+data/sample/*.parquet
+data/sample/*.json

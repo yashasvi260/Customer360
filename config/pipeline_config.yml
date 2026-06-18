@@ -1,0 +1,21 @@
+pipelines:
+  bronze_ingestion:
+    schedule: "0 2 * * *"   # daily at 2am
+    sources:
+      - name: crm
+        format: parquet
+        path: ${STORAGE_ROOT}/raw/crm
+      - name: transactions
+        format: csv
+        path: ${STORAGE_ROOT}/raw/transactions
+      - name: web_events
+        format: json
+        path: ${STORAGE_ROOT}/raw/web_events
+
+  silver_transform:
+    depends_on: bronze_ingestion
+    schedule: "0 3 * * *"
+
+  gold_aggregate:
+    depends_on: silver_transform
+    schedule: "0 4 * * *"
